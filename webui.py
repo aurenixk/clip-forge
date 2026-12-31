@@ -91,6 +91,9 @@ STATE = {
     "archive_id": "",
     "source_file": "",
     "trims": {},
+    # Cloudflare Tunnel
+    "tunnel_url": "",
+    "tunnel_proc": None,
 }
 
 
@@ -1273,6 +1276,72 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _api_tunnel_start(self, body):
+        """Start Cloudflare Tunnel to expose local server publicly."""
+        if STATE.get("tunnel_proc") and STATE["tunnel_proc"].poll() is None:
+            return self.send_json(200, {"ok": True, "url": STATE.get("tunnel_url", ""), "message": "Tunnel already running"})
+        
+        # Check if cloudflared is available (system PATH or local directory)
+        import shutil
+        cloudflared_path = shutil.which("cloudflared")
+        if not cloudflared_path:
+            # Check local directory
+            local_cf = HERE / "cloudflared"
+            if local_cf.exists() and os.access(local_cf, os.X_OK):
+                cloudflared_path = str(local_cf)
+        if not cloudflared_path:
+            return self.send_json(400, {"error": "cloudflared not installed. Download it to this folder or install system-wide."})
+        
+        # Get port from server
+        port = self.server.server_address[1] if hasattr(self.server, 'server_address') else 8765
+        
+        try:
+            proc = subprocess.Popen(
+                [cloudflared_path, "tunnel", "--url", f"http://localhost:{port}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True
+            )
+            # Wait a moment for tunnel to establish
+            import time
+            time.sleep(2)
+            
+            # Try to extract the tunnel URL from stderr
+            tunnel_url = ""
+            for _ in range(10):
+                line = proc.stderr.readline()
+                if line:
+                    import re
+                    m = re.search(r"(https://[a-z0-9-]+\.trycloudflare\.com)", line)
+                    if m:
+                        tunnel_url = m.group(1)
+                        break
+                time.sleep(0.5)
+            
+            STATE["tunnel_proc"] = proc
+            STATE["tunnel_url"] = tunnel_url
+            
+            return self.send_json(200, {
+                "ok": True, 
+                "url": tunnel_url,
+                "message": "Tunnel started! Open the URL on any device."
+            })
+        except Exception as e:
+            return self.send_json(500, {"error": f"Failed to start tunnel: {str(e)}"})
+
+    def _api_tunnel_stop(self, body):
+        """Stop Cloudflare Tunnel."""
+        proc = STATE.get("tunnel_proc")
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        STATE["tunnel_proc"] = None
+        STATE["tunnel_url"] = ""
+        return self.send_json(200, {"ok": True, "message": "Tunnel stopped"})
+
     def do_HEAD(self):
         self._head_only = True
         try:
@@ -1323,6 +1392,8 @@ class Handler(BaseHTTPRequestHandler):
                     "transcribe_engine": cfg.get("transcribe_engine", "auto"),
                     "keys": masked_list,
                 })
+            if p.path == "/api/tunnel/status":
+                return self.send_json(200, {"url": STATE.get("tunnel_url", "")})
             if p.path == "/api/models":
                 prov_q = (qget("provider") or "").lower()
                 if prov_q:
@@ -1718,6 +1789,10 @@ class Handler(BaseHTTPRequestHandler):
             if p.path == "/api/settings":
                 return self._api_settings_legacy(body)
 
+            if p.path == "/api/tunnel/start":
+                return self._api_tunnel_start(body)
+            if p.path == "/api/tunnel/stop":
+                return self._api_tunnel_stop(body)
             if p.path == "/api/regen_caption":
                 return self._api_regen_caption(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -2086,22 +2161,34 @@ class Handler(BaseHTTPRequestHandler):
 # ------------------------------------------------------------------ main
 def main():
     import sys
+    import os
     no_browser = "--no-browser" in sys.argv
     ThreadingHTTPServer.daemon_threads = True
+    
+    # Render sets PORT environment variable; default to 8765 for local dev
+    port = int(os.environ.get("PORT", "8765"))
+    host = os.environ.get("HOST", "0.0.0.0")
+    
     srv = None
-    for port in (8765, 8766, 8767, 8768):
-        try:
-            srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-            break
-        except OSError:
-            continue
+    try:
+        srv = ThreadingHTTPServer((host, port), Handler)
+    except OSError:
+        # Try fallback ports only for local development
+        if host == "127.0.0.1" or host == "localhost":
+            for fallback_port in (8765, 8766, 8767, 8768):
+                try:
+                    srv = ThreadingHTTPServer(("127.0.0.1", fallback_port), Handler)
+                    port = fallback_port
+                    break
+                except OSError:
+                    continue
+    
     if srv is None:
-        # maybe another instance already runs on 8765
-        print("✅ ClipForge Web seems to already be running on port 8765:")
-        print("   http://localhost:8765")
+        print("❌ Could not start server on any port")
         if not no_browser:
-            webbrowser.open("http://localhost:8765")
+            print("   Try: PORT=8766 python webui.py --no-browser")
         return
+    
     port = srv.server_address[1]
     import os
     pidfile = HERE / "webui.pid"

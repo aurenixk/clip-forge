@@ -14,6 +14,12 @@ services:
     envVars:
       - key: PYTHONUNBUFFERED
         value: "1"
+      # Render automatically sets PORT - app reads it via os.environ.get("PORT")
+      - key: PORT
+        value: "8765"
+      # Bind to all interfaces (required for Render)
+      - key: HOST
+        value: "0.0.0.0"
       # API Keys - sync: false means user sets in Dashboard
       - key: OPENROUTER_API_KEY
         sync: false
