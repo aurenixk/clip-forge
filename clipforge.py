@@ -1005,8 +1005,8 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
             "noplaylist": True,
             "concurrent_fragment_downloads": 4,
             "progress_hooks": [hook],
-            # Bot detection bypass: use Android player client which is less likely to be blocked
-            "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}},
+            # Bot detection bypass: use multiple player clients + po_token
+            "extractor_args": {"youtube": {"player_client": ["android", "web", "tv", "ios"], "skip": ["dash", "hls"], "po_token": "auto"}},
         }
 
         # Multiple fallback strategies for YouTube bot-check (same as fetch_meta)
@@ -1051,7 +1051,7 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
                     opts = _ydl_opts(cookies_browser, {
                         **base_opts,
                         "logger": logger,
-                        "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}}
+                        "extractor_args": {"youtube": {"player_client": ["android", "web", "tv", "ios"], "skip": ["dash", "hls"], "po_token": "auto"}}
                     })
                     result = _try_download(opts, f"invidious-{instance}")
                     if result and result != "BOT_CHECK":
@@ -1059,28 +1059,28 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
                 except Exception:
                     continue
 
-        # Strategy 3: Android client
+        # Strategy 3: Android + TV clients
         if result == "BOT_CHECK":
             try:
                 opts = _ydl_opts(cookies_browser, {
                     **base_opts,
                     "logger": logger,
-                    "extractor_args": {"youtube": {"player_client": ["android"], "skip": ["dash", "hls"]}}
+                    "extractor_args": {"youtube": {"player_client": ["android", "tv"], "skip": ["dash", "hls"], "po_token": "auto"}}
                 })
-                result = _try_download(opts, "android-client")
+                result = _try_download(opts, "android-tv-client")
                 if result and result != "BOT_CHECK":
                     return result
             except Exception:
                 pass
 
-        # Strategy 4: TV/iOS/mweb clients
+        # Strategy 4: Multiple clients
         if result == "BOT_CHECK":
-            for client in ["tv", "ios", "mweb", "creator"]:
+            for client in ["tv", "ios", "mweb", "creator", "web_embedded", "web"]:
                 try:
                     opts = _ydl_opts(cookies_browser, {
                         **base_opts,
                         "logger": logger,
-                        "extractor_args": {"youtube": {"player_client": [client], "skip": ["dash", "hls"]}}
+                        "extractor_args": {"youtube": {"player_client": [client], "skip": ["dash", "hls"], "po_token": "auto"}}
                     })
                     result = _try_download(opts, f"client-{client}")
                     if result and result != "BOT_CHECK":
@@ -1126,8 +1126,8 @@ def download_segment(url, start, end, quality="original", out_dir=None, cookies_
             "overwrites": True,
             "noplaylist": True,
             "concurrent_fragment_downloads": 8,  # increased from 4
-            # Bot detection bypass: use Android player client which is less likely to be blocked
-            "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}},
+            # Bot detection bypass: use multiple player clients + po_token
+            "extractor_args": {"youtube": {"player_client": ["android", "web", "tv", "ios"], "skip": ["dash", "hls"], "po_token": "auto"}},
         }
         # NEVER use Firefox cookies in containers - only use explicit user selection
         strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
@@ -1227,8 +1227,8 @@ def _download_video_impl(url, cookies_browser=None, progress_cb=None, height=720
         "noplaylist": True,
         "concurrent_fragment_downloads": 4,
         "progress_hooks": [hook],
-        # Bot detection bypass: use Android player client which is less likely to be blocked
-        "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}},
+        # Bot detection bypass: use multiple player clients + po_token
+        "extractor_args": {"youtube": {"player_client": ["android", "web", "tv", "ios"], "skip": ["dash", "hls"], "po_token": "auto"}},
     }
 
     errors = []
