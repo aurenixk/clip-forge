@@ -254,6 +254,10 @@ details.adv summary::-webkit-details-marker { display: none; }
         <button id="topHistBtn" class="btn-quiet" onclick="openHistory()" style="padding:0.45rem 1rem;font-size:12.5px;" title="History — past clips, sources & downloads">
           history <span id="topHistCount" class="readout" style="padding:0px 6px;border-radius:999px;background:var(--color-rule);margin-left:6px;">0</span>
         </button>
+        <button id="topTunnelBtn" class="btn-quiet" onclick="toggleTunnel()" title="Cloudflare Tunnel — expose local server to internet">
+          <span id="tunnelDot" style="width:7px;height:7px;border-radius:50%;background:var(--color-rule);display:inline-block;margin-right:6px;"></span>
+          <span id="tunnelLabel">tunnel</span>
+        </button>
         <button id="topNewBtn" class="btn-ghost hidden" style="padding:0.45rem 1rem;font-size:12.5px;" onclick="resetToIdle()">+ new video</button>
       </div>
     </header>
@@ -992,7 +996,7 @@ function renderPreviewDom(d) {
   if (kind === 'local') {
     mount.innerHTML = `<video id="localPreviewVideo" src="/source?job=${d.job_id}" autoplay muted loop playsInline ${previewInteract ? 'controls' : ''}></video>`;
   } else if (kind === 'yt') {
-    mount.innerHTML = `<iframe id="ytPreviewFrame" src="https://www.youtube.com/embed/${encodeURIComponent(d.video_id)}?autoplay=1&mute=1&controls=${previewInteract ? 1 : 0}&loop=1&playlist=${encodeURIComponent(d.video_id)}&modestbranding=1&rel=0&enablejsapi=1" title="Live source preview" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+    mount.innerHTML = `<iframe id="ytPreviewFrame" src="https://www.youtube.com/embed/${encodeURIComponent(d.video_id)}?autoplay=1&mute=1&controls=${previewInteract ? 1 : 0}&loop=1&playlist=${encodeURIComponent(d.video_id)}&modestbranding=1&rel=0&enablejsapi=1" title="Live source preview" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen onerror="this.onerror=null;document.getElementById('previewMount').innerHTML='<video id=\"localPreviewVideo\" src=\"/source?job=${d.job_id}\" autoplay muted loop playsInline ${previewInteract ? \"controls\" : \"\"}></video>';"></iframe>`;
   } else {
     mount.innerHTML = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--color-muted);" class="readout">Fetching video stream…</div>`;
   }
@@ -1677,6 +1681,83 @@ async function openPosting() {
 function closePosting() { $('postModal').classList.add('hidden'); }
 function copyPostingAll(btn) { copyText($('postContent').textContent, btn); }
 
+// Cloudflare Tunnel functions
+async function toggleTunnel() {
+  const btn = $('topTunnelBtn');
+  const dot = $('tunnelDot');
+  const label = $('tunnelLabel');
+  const url = cur?.tunnel_url;
+  
+  if (url) {
+    // Stop tunnel
+    btn.disabled = true;
+    label.textContent = 'stopping…';
+    try {
+      const r = await fetch('/api/tunnel/stop', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})});
+      const j = await r.json().catch(() => ({}));
+      if (j.ok) {
+        toast('Tunnel stopped');
+        await poll(); // refresh state
+      } else {
+        toast(j.error || 'Failed to stop tunnel');
+        btn.disabled = false;
+      }
+    } catch (e) {
+      toast('Error: ' + e.message);
+      btn.disabled = false;
+    }
+  } else {
+    // Start tunnel
+    btn.disabled = true;
+    label.textContent = 'starting…';
+    dot.style.background = 'var(--color-warn)';
+    try {
+      const r = await fetch('/api/tunnel/start', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})});
+      const j = await r.json().catch(() => ({}));
+      if (j.ok) {
+        toast(j.message || 'Tunnel started!');
+        await poll(); // refresh state
+      } else {
+        toast(j.error || 'Failed to start tunnel (cloudflared not installed?)');
+        btn.disabled = false;
+        dot.style.background = 'var(--color-rule)';
+        label.textContent = 'tunnel';
+      }
+    } catch (e) {
+      toast('Error: ' + e.message);
+      btn.disabled = false;
+      dot.style.background = 'var(--color-rule)';
+      label.textContent = 'tunnel';
+    }
+  }
+}
+
+// Update tunnel UI from state
+function updateTunnelUI(d) {
+  const btn = $('topTunnelBtn');
+  const dot = $('tunnelDot');
+  const label = $('tunnelLabel');
+  const url = d?.tunnel_url;
+  
+  if (url) {
+    btn.disabled = false;
+    dot.style.background = 'var(--color-ok)';
+    label.textContent = 'tunnel active';
+    btn.title = 'Cloudflare Tunnel active — click to stop\nURL: ' + url;
+    // Show URL in toast on first connect
+    if (!window.tunnelShown) {
+      window.tunnelShown = true;
+      toast('🌐 Tunnel: ' + url + ' — open on any device!', 8000);
+    }
+  } else {
+    btn.disabled = false;
+    dot.style.background = 'var(--color-rule)';
+    label.textContent = 'tunnel';
+    btn.title = 'Cloudflare Tunnel — click to start';
+    window.tunnelShown = false;
+  }
+}
+
 async function saveSettings(wantTest) {
   const prov = $('aiProvider').value;
   const keyIn = $('apiKeyInput').value.trim();
@@ -1808,6 +1889,9 @@ async function poll() {
     } else {
       $('sideQuota').textContent = aiOn ? `model: ${shortModel}` : 'local heuristic · always free';
     }
+
+    // Cloudflare Tunnel UI
+    updateTunnelUI(d);
 
     renderStepper(d);
 
