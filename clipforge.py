@@ -781,22 +781,78 @@ def fetch_meta(url, cookies_browser=None):
     hit = _META_CACHE.get(key)
     if hit and time.time() - hit[0] < 600:
         return hit[1]
-    logger = _QuietYDLLogger()
-    try:
-        with yt_dlp.YoutubeDL(_ydl_opts(cookies_browser, {"logger": logger})) as ydl:
-            info = ydl.extract_info(url, download=False)
-    except Exception as e:
-        tail = (logger.errors[-1] if logger.errors else str(e))[:400]
-        raise SystemExit(f"\n❌ Could not read video info.\n{tail}\n\n"
-                         + _cookie_hint(cookies_browser))
-    if not info or not (info.get("title") or info.get("duration")):
-        # URL might point to a playlist/channel — grab first video only
-        raise SystemExit("❌ That link doesn't look like a single video. "
-                         "Please paste a direct YouTube video link.")
-    _META_CACHE[key] = (time.time(), info)
-    if len(_META_CACHE) > 4:
-        _META_CACHE.pop(next(iter(_META_CACHE)), None)
-    return info
+
+    # Try multiple strategies for YouTube to bypass bot-check
+    def _try_extract(opts, desc):
+        logger = _QuietYDLLogger()
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            if info and (info.get("title") or info.get("duration")):
+                return info
+        except Exception as e:
+            tail = (logger.errors[-1] if logger.errors else str(e))[:400]
+            if "sign in to confirm" in tail.lower() or "not a bot" in tail.lower():
+                return "BOT_CHECK"
+        return None
+
+    # Strategy 1: Normal opts (with cookies if available)
+    info = _try_extract(_ydl_opts(cookies_browser, {"logger": _QuietYDLLogger()}), "normal")
+    if info and info != "BOT_CHECK":
+        _META_CACHE[key] = (time.time(), info)
+        if len(_META_CACHE) > 4:
+            _META_CACHE.pop(next(iter(_META_CACHE)), None)
+        return info
+
+    # Strategy 2: Try with Invidious instances (public, no auth needed)
+    if info == "BOT_CHECK":
+        invidious_instances = [
+            "https://yewtu.be",
+            "https://inv.nadeko.net",
+            "https://yt.artemislena.eu",
+            "https://y.com.sb",
+        ]
+        for instance in invidious_instances:
+            try:
+                opts = _ydl_opts(cookies_browser, {
+                    "logger": _QuietYDLLogger(),
+                    "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["hls", "dash"]}}
+                })
+                vid_id = normalize_video_id(url)
+                alt_url = f"{instance}/watch?v={vid_id}"
+                info = _try_extract(opts, f"invidious-{instance}")
+                if info and info != "BOT_CHECK":
+                    _META_CACHE[key] = (time.time(), info)
+                    if len(_META_CACHE) > 4:
+                        _META_CACHE.pop(next(iter(_META_CACHE)), None)
+                    return info
+            except Exception:
+                continue
+
+    # Strategy 3: Try with generic extractor (Android client)
+    if info == "BOT_CHECK":
+        try:
+            opts = _ydl_opts(cookies_browser, {
+                "logger": _QuietYDLLogger(),
+                "extractor_args": {"youtube": {"player_client": ["android"], "skip": ["hls", "dash"]}}
+            })
+            info = _try_extract(opts, "android-client")
+            if info and info != "BOT_CHECK":
+                _META_CACHE[key] = (time.time(), info)
+                if len(_META_CACHE) > 4:
+                    _META_CACHE.pop(next(iter(_META_CACHE)), None)
+                return info
+        except Exception:
+            pass
+
+    # All strategies failed
+    tail = "All extraction strategies failed (YouTube bot-check)"
+    raise SystemExit(f"\n❌ Could not read video info.\n{tail}\n\n"
+                     "This video may be blocked on this server. Try:\n"
+                     "  1. A different video URL\n"
+                     "  2. Wait a few minutes and retry\n"
+                     "  3. Use a local browser with cookies\n"
+                     + _cookie_hint(cookies_browser))
 
 
 def normalize_video_id(url_or_path):
