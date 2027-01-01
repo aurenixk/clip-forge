@@ -1010,10 +1010,12 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
         }
 
         # Multiple fallback strategies for YouTube bot-check (same as fetch_meta)
-        def _try_download(opts, desc):
+        errors = []  # Track errors in outer scope
+        def _try_download(opts, desc, test_url=None):
+            actual_url = test_url if test_url else url
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(url, download=True)
+                    info = ydl.extract_info(actual_url, download=True)
                 for ext in ("m4a", "mp3", "webm", "opus", "ogg"):
                     p = cache_dir / f"audio_dl.{ext}"
                     if p.exists() and p.stat().st_size > 50 * 1024:
@@ -1036,7 +1038,7 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
         if result and result != "BOT_CHECK":
             return result
 
-        # Strategy 2: Try with Invidious instances
+        # Strategy 2: Try with Invidious instances (use the Invidious URL!)
         if result == "BOT_CHECK":
             invidious_instances = [
                 "https://yewtu.be",
@@ -1053,7 +1055,8 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
                         "logger": logger,
                         "extractor_args": {"youtube": {"player_client": ["android", "web", "tv", "ios"], "skip": ["dash", "hls"], "po_token": "auto"}}
                     })
-                    result = _try_download(opts, f"invidious-{instance}")
+                    # IMPORTANT: Use the Invidious URL instead of the YouTube URL!
+                    result = _try_download(opts, f"invidious-{instance}", alt_url)
                     if result and result != "BOT_CHECK":
                         return result
                 except Exception:
