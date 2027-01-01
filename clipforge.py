@@ -1006,7 +1006,12 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
             "concurrent_fragment_downloads": 4,
             "progress_hooks": [hook],
         }
-        strategies = [(cookies_browser, {})] if cookies_browser else [(None, {}), ("firefox", {})]
+        strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
+        # Try Firefox fallback only if Firefox is actually available (not in container)
+        if not cookies_browser:
+            import shutil
+            if shutil.which("firefox") or Path("/usr/bin/firefox").exists():
+                strategies.append(("firefox", {}))
         errors = []
         for cb, extra in strategies:
             try:
@@ -1064,7 +1069,12 @@ def download_segment(url, start, end, quality="original", out_dir=None, cookies_
             "noplaylist": True,
             "concurrent_fragment_downloads": 8,  # increased from 4
         }
-        strategies = [(cookies_browser, {})] if cookies_browser else [(None, {}), ("firefox", {})]
+        strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
+        # Try Firefox fallback only if Firefox is actually available (not in container)
+        if not cookies_browser:
+            import shutil
+            if shutil.which("firefox") or Path("/usr/bin/firefox").exists():
+                strategies.append(("firefox", {}))
         errors = []
         for cb, extra in strategies:
             try:
@@ -1164,9 +1174,13 @@ def _download_video_impl(url, cookies_browser=None, progress_cb=None, height=720
 
     errors = []
     # cookie strategy: anonymous, then firefox; explicit cookies if requested and different
-    strategies = [(cookies_browser, {} )]
+    strategies = [(cookies_browser, {})]
     if not cookies_browser:
-        strategies = [(None, {}), ("firefox", {})]
+        strategies = [(None, {})]
+        # Try Firefox fallback only if Firefox is actually available (not in container)
+        import shutil
+        if shutil.which("firefox") or Path("/usr/bin/firefox").exists():
+            strategies.append(("firefox", {}))
     # if explicit brave requested, honor it but it's last-resort
     tried = set()
     for cb, extra in strategies:
