@@ -1008,21 +1008,16 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
             # Bot detection bypass: use Android player client which is less likely to be blocked
             "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}},
         }
-        # NEVER use Firefox cookies in containers - only use explicit user selection
-        # Firefox cookies require browser installation which doesn't exist in Render/Railway/etc.
-        strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
-        # Firefox fallback DISABLED in containers - causes "could not find firefox cookies database" error
-        # Only enable if user explicitly passes cookies_browser="firefox"
-        errors = []
-        for cb, extra in strategies:
+
+        # Multiple fallback strategies for YouTube bot-check (same as fetch_meta)
+        def _try_download(opts, desc):
             try:
-                opts = _ydl_opts(cb, {**base_opts, **extra, "logger": logger})
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(url, download=True)
                 for ext in ("m4a", "mp3", "webm", "opus", "ogg"):
                     p = cache_dir / f"audio_dl.{ext}"
                     if p.exists() and p.stat().st_size > 50 * 1024:
-                        log(f"🎧 Audio track ready in seconds ({p.stat().st_size/1048576:.1f} MB) — no full video needed to start AI!")
+                        log(f"🎧 Audio track ready via {desc} ({p.stat().st_size/1048576:.1f} MB)")
                         return p
                 rds = (info or {}).get("requested_downloads") or []
                 for rd in rds:
@@ -1031,7 +1026,69 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
                         return Path(fp)
             except Exception as e:
                 msg = (logger.errors[-1] if logger.errors else str(e))[:260]
+                if "sign in to confirm" in msg.lower() or "not a bot" in msg.lower():
+                    return "BOT_CHECK"
                 errors.append(msg)
+            return None
+
+        # Strategy 1: Normal opts (with cookies if available)
+        result = _try_download(_ydl_opts(cookies_browser, {**base_opts, "logger": logger}), "normal")
+        if result and result != "BOT_CHECK":
+            return result
+
+        # Strategy 2: Try with Invidious instances
+        if result == "BOT_CHECK":
+            invidious_instances = [
+                "https://yewtu.be",
+                "https://inv.nadeko.net",
+                "https://yt.artemislena.eu",
+                "https://y.com.sb",
+            ]
+            for instance in invidious_instances:
+                try:
+                    vid_id = normalize_video_id(url)
+                    alt_url = f"{instance}/watch?v={vid_id}"
+                    opts = _ydl_opts(cookies_browser, {
+                        **base_opts,
+                        "logger": logger,
+                        "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}}
+                    })
+                    result = _try_download(opts, f"invidious-{instance}")
+                    if result and result != "BOT_CHECK":
+                        return result
+                except Exception:
+                    continue
+
+        # Strategy 3: Android client
+        if result == "BOT_CHECK":
+            try:
+                opts = _ydl_opts(cookies_browser, {
+                    **base_opts,
+                    "logger": logger,
+                    "extractor_args": {"youtube": {"player_client": ["android"], "skip": ["dash", "hls"]}}
+                })
+                result = _try_download(opts, "android-client")
+                if result and result != "BOT_CHECK":
+                    return result
+            except Exception:
+                pass
+
+        # Strategy 4: TV/iOS/mweb clients
+        if result == "BOT_CHECK":
+            for client in ["tv", "ios", "mweb", "creator"]:
+                try:
+                    opts = _ydl_opts(cookies_browser, {
+                        **base_opts,
+                        "logger": logger,
+                        "extractor_args": {"youtube": {"player_client": [client], "skip": ["dash", "hls"]}}
+                    })
+                    result = _try_download(opts, f"client-{client}")
+                    if result and result != "BOT_CHECK":
+                        return result
+                except Exception:
+                    continue
+
+        # All strategies failed
         raise RuntimeError("Could not download audio track: " + (errors[-1] if errors else "unknown"))
 
 
