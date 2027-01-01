@@ -1006,12 +1006,11 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
             "concurrent_fragment_downloads": 4,
             "progress_hooks": [hook],
         }
+        # NEVER use Firefox cookies in containers - only use explicit user selection
+        # Firefox cookies require browser installation which doesn't exist in Render/Railway/etc.
         strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
-        # Try Firefox fallback only if Firefox is actually available (not in container)
-        if not cookies_browser:
-            import shutil
-            if shutil.which("firefox") or Path("/usr/bin/firefox").exists():
-                strategies.append(("firefox", {}))
+        # Firefox fallback DISABLED in containers - causes "could not find firefox cookies database" error
+        # Only enable if user explicitly passes cookies_browser="firefox"
         errors = []
         for cb, extra in strategies:
             try:
@@ -1069,12 +1068,9 @@ def download_segment(url, start, end, quality="original", out_dir=None, cookies_
             "noplaylist": True,
             "concurrent_fragment_downloads": 8,  # increased from 4
         }
+        # NEVER use Firefox cookies in containers - only use explicit user selection
         strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
-        # Try Firefox fallback only if Firefox is actually available (not in container)
-        if not cookies_browser:
-            import shutil
-            if shutil.which("firefox") or Path("/usr/bin/firefox").exists():
-                strategies.append(("firefox", {}))
+        # Firefox fallback DISABLED in containers - causes "could not find firefox cookies database" error
         errors = []
         for cb, extra in strategies:
             try:
@@ -1174,13 +1170,9 @@ def _download_video_impl(url, cookies_browser=None, progress_cb=None, height=720
 
     errors = []
     # cookie strategy: anonymous, then firefox; explicit cookies if requested and different
-    strategies = [(cookies_browser, {})]
-    if not cookies_browser:
-        strategies = [(None, {})]
-        # Try Firefox fallback only if Firefox is actually available (not in container)
-        import shutil
-        if shutil.which("firefox") or Path("/usr/bin/firefox").exists():
-            strategies.append(("firefox", {}))
+    # NEVER use Firefox cookies in containers - only use explicit user selection
+    strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
+    # Firefox fallback DISABLED in containers - causes "could not find firefox cookies database" error
     # if explicit brave requested, honor it but it's last-resort
     tried = set()
     for cb, extra in strategies:
