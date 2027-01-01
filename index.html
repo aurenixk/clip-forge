@@ -358,11 +358,11 @@ details.adv summary::-webkit-details-marker { display: none; }
                   </label>
                   <select id="cookies" class="input-field" style="padding:9px 12px;font-size:13px;">
                     <option value="" selected>none (normal videos)</option>
-                    <option value="firefox">firefox · installed on this PC</option>
-                    <option value="brave">brave · installed on this PC</option>
-                    <option value="chrome">chrome</option>
-                    <option value="chromium">chromium</option>
-                    <option value="edge">edge</option>
+                    <option value="firefox" class="local-only">firefox · installed on this PC</option>
+                    <option value="brave" class="local-only">brave · installed on this PC</option>
+                    <option value="chrome" class="local-only">chrome</option>
+                    <option value="chromium" class="local-only">chromium</option>
+                    <option value="edge" class="local-only">edge</option>
                   </select>
                 </div>
               </div>
@@ -1933,6 +1933,14 @@ async function poll() {
     const isCloud = !location.hostname.includes('localhost') && !location.hostname.includes('127.0.0.1');
     $('cloudWarning').style.display = isCloud ? 'block' : 'none';
     $('cookiesRequired').style.display = isCloud ? 'inline' : 'none';
+    // Hide browser cookie options on cloud (server doesn't have browsers)
+    document.querySelectorAll('#cookies option.local-only').forEach(opt => {
+      opt.style.display = isCloud ? 'none' : '';
+    });
+    // Reset to "none" if cloud and a browser option was selected
+    if (isCloud && $('cookies').value) {
+      $('cookies').value = '';
+    }
 
     renderStepper(d);
 
