@@ -295,6 +295,28 @@ details.adv summary::-webkit-details-marker { display: none; }
               </div>
             </div>
 
+            <!-- CLOUD IP BLOCK WARNING -->
+            <div id="cloudWarning" style="display:none;background:color-mix(in oklab, var(--color-warn) 15%, transparent);border:1px solid var(--color-warn);color:var(--color-warn);border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.5;">
+              <div style="display:flex;align-items:flex-start;gap:10px;">
+                <span style="font-size:18px;flex-shrink:0;">⚠️</span>
+                <div style="flex:1;">
+                  <strong>Cloud IP Blocked by YouTube</strong><br>
+                  YouTube blocks cloud provider IPs (Render/AWS/GCP/Azure). This version <strong>cannot download videos</strong> without your browser cookies.
+                </div>
+              </div>
+              <div style="margin-top:10px;padding:10px;background:var(--color-paper);border-radius:6px;border:1px solid var(--color-rule);">
+                <div style="font-weight:600;margin-bottom:6px;">Fix in 10 seconds:</div>
+                <ol style="margin:0;padding-left:20px;line-height:1.8;">
+                  <li>Open <strong>Advanced Options ▾</strong> below</li>
+                  <li>Set <strong>Browser cookies → Firefox</strong> (or Chrome)</li>
+                  <li>Click <strong>Generate Shorts</strong> again</li>
+                </ol>
+              </div>
+              <div style="margin-top:8px;font-size:12px;opacity:0.8;">
+                <strong>Or use local version:</strong> <a href="http://localhost:8765" style="color:var(--color-accent);text-decoration:underline;">http://localhost:8765</a> (works without cookies)
+              </div>
+            </div>
+
             <div style="display:flex;flex-direction:column;gap:8px;">
               <span class="eyebrow">How many clips</span>
               <div class="seg" id="countSeg" role="radiogroup" aria-label="How many clips">
@@ -330,7 +352,10 @@ details.adv summary::-webkit-details-marker { display: none; }
                   </select>
                 </div>
                 <div>
-                  <label for="cookies" class="readout" style="display:block;margin-bottom:6px;">Browser cookies (age-gated / bot check)</label>
+                  <label for="cookies" class="readout" style="display:block;margin-bottom:6px;">
+                    Browser cookies (age-gated / bot check)
+                    <span id="cookiesRequired" style="display:none;color:var(--color-warn);font-weight:600;margin-left:8px;">⚠ Required on cloud</span>
+                  </label>
                   <select id="cookies" class="input-field" style="padding:9px 12px;font-size:13px;">
                     <option value="" selected>none (normal videos)</option>
                     <option value="firefox">firefox · installed on this PC</option>
@@ -796,6 +821,17 @@ async function startJob(opts) {
   const errBox = $('heroError');
   errBox.classList.add('hidden');
   if (!url && !opts.localPath) { errBox.textContent = 'Paste a YouTube link first (or upload a local video)!'; errBox.classList.remove('hidden'); return; }
+
+  // Warn cloud users without cookies
+  const isCloud = !location.hostname.includes('localhost') && !location.hostname.includes('127.0.0.1');
+  const cookies = $('cookies').value || null;
+  if (isCloud && !cookies && !opts.localPath) {
+    if (!confirm('⚠️ Cloud version detected: YouTube blocks cloud IPs.\n\nYou MUST select "Browser cookies → Firefox/Chrome" in Advanced Options ▾ for this to work.\n\nContinue anyway?')) {
+      btn.disabled = false;
+      return;
+    }
+  }
+
   const btn = $('startBtn');
   btn.disabled = true;
   try {
@@ -1892,6 +1928,11 @@ async function poll() {
 
     // Cloudflare Tunnel UI
     updateTunnelUI(d);
+
+    // Show cloud IP block warning on cloud version (not localhost)
+    const isCloud = !location.hostname.includes('localhost') && !location.hostname.includes('127.0.0.1');
+    $('cloudWarning').style.display = isCloud ? 'block' : 'none';
+    $('cookiesRequired').style.display = isCloud ? 'inline' : 'none';
 
     renderStepper(d);
 
