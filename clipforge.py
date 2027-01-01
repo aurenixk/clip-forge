@@ -1005,6 +1005,8 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
             "noplaylist": True,
             "concurrent_fragment_downloads": 4,
             "progress_hooks": [hook],
+            # Bot detection bypass: use Android player client which is less likely to be blocked
+            "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}},
         }
         # NEVER use Firefox cookies in containers - only use explicit user selection
         # Firefox cookies require browser installation which doesn't exist in Render/Railway/etc.
@@ -1067,6 +1069,8 @@ def download_segment(url, start, end, quality="original", out_dir=None, cookies_
             "overwrites": True,
             "noplaylist": True,
             "concurrent_fragment_downloads": 8,  # increased from 4
+            # Bot detection bypass: use Android player client which is less likely to be blocked
+            "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}},
         }
         # NEVER use Firefox cookies in containers - only use explicit user selection
         strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
@@ -1166,6 +1170,8 @@ def _download_video_impl(url, cookies_browser=None, progress_cb=None, height=720
         "noplaylist": True,
         "concurrent_fragment_downloads": 4,
         "progress_hooks": [hook],
+        # Bot detection bypass: use Android player client which is less likely to be blocked
+        "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["dash", "hls"]}},
     }
 
     errors = []
