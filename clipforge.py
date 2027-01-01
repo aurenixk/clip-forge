@@ -762,9 +762,14 @@ def _ydl_opts(cookies_browser=None, extra=None):
     opts = {"noplaylist": True, "quiet": True, "no_warnings": True,
             "logger": _QuietYDLLogger(), "socket_timeout": 20,
             "retries": 3, "fragment_retries": 3}
-    ct = _cookie_tuple(cookies_browser)
-    if ct:
-        opts["cookiesfrombrowser"] = ct
+    # Check for youtube_cookies.txt file (for Render deployment with file-based cookies)
+    youtube_cookies_file = HERE / "youtube_cookies.txt"
+    if youtube_cookies_file.exists():
+        opts["cookiefile"] = str(youtube_cookies_file)
+    else:
+        ct = _cookie_tuple(cookies_browser)
+        if ct:
+            opts["cookiesfrombrowser"] = ct
     if extra:
         opts.update(extra)
     return opts
@@ -960,7 +965,9 @@ def download_segment(url, start, end, quality="original", out_dir=None, cookies_
             if p.exists() and p.stat().st_size > 1000:
                 log(f"♻️  Reusing cached segment {key} ({p.stat().st_size/1048576:.1f} MB)")
                 return p
-        fmt, qlabel = _quality_selector(quality)
+        # For segment downloads, ALWAYS use 720p progressive single-stream format
+        # regardless of user quality setting — much faster for --download-sections
+        fmt = "b[height<=720][protocol^=http]/bv*[height<=720][protocol^=http]+ba[protocol^=http]/b[protocol^=http]"
         outtmpl = str(cache_dir / f"{key}.%(ext)s")
         logger = _QuietYDLLogger()
         base_opts = {
@@ -971,7 +978,7 @@ def download_segment(url, start, end, quality="original", out_dir=None, cookies_
             "outtmpl": outtmpl,
             "overwrites": True,
             "noplaylist": True,
-            "concurrent_fragment_downloads": 4,
+            "concurrent_fragment_downloads": 8,  # increased from 4
         }
         strategies = [(cookies_browser, {})] if cookies_browser else [(None, {}), ("firefox", {})]
         errors = []
