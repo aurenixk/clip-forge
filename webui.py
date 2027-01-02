@@ -1949,7 +1949,7 @@ class Handler(BaseHTTPRequestHandler):
             cf_path = Path(cookies_file)
             if not cf_path.is_file():
                 return self.send_json(400, {"error": "Uploaded cookies file not found — re-upload it."})
-            cookies = f"file:{cf_path}"
+            cookies = str(cf_path)
 
         superseded = False
         with LOCK:
