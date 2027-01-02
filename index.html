@@ -887,6 +887,12 @@ async function resetToIdle() {
   // Clear URL input for fresh start
   $('urlInput').value = '';
   $('urlInput').focus();
+  // Call server reset API
+  try {
+    await fetch('/api/reset', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})});
+  } catch (e) {
+    console.warn('Reset API failed:', e);
+  }
   // Poll to update state from server
   await poll();
   toast('New video — previous run saved to History');
@@ -1207,7 +1213,11 @@ function updateLeft(d) {
 
   if (d.error) {
     $('errorBox').classList.remove('hidden');
-    $('errorBox').textContent = '❌ ' + d.error + '\n\nTip: check the YouTube link (or try browser cookies under advanced options), then press "+ new video" to try again.';
+    if (d.error && d.error.includes('DRM protected')) {
+      $('errorBox').innerHTML = '🔒 <b>This video is DRM protected</b> and cannot be downloaded.<br><br>This usually happens with:<br>• Live streams / Premieres<br>• Movies / TV shows with copyright protection<br>• Music videos with DRM<br><br>✅ <b>Solution:</b> Try a different video (regular YouTube videos work fine).';
+    } else {
+      $('errorBox').textContent = '❌ ' + d.error + '\n\nTip: check the YouTube link (or try browser cookies under advanced options), then press "+ new video" to try again.';
+    }
   } else $('errorBox').classList.add('hidden');
 
   const busy = ['working', 'select', 'cutting'].includes(d.state);
