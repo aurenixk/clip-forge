@@ -762,14 +762,18 @@ def _ydl_opts(cookies_browser=None, extra=None):
     opts = {"noplaylist": True, "quiet": True, "no_warnings": True,
             "logger": _QuietYDLLogger(), "socket_timeout": 20,
             "retries": 3, "fragment_retries": 3}
-    # Check for youtube_cookies.txt file (for Render deployment with file-based cookies)
-    youtube_cookies_file = HERE / "youtube_cookies.txt"
-    if youtube_cookies_file.exists():
-        opts["cookiefile"] = str(youtube_cookies_file)
+    # Check for explicit cookies_file in extra first (highest priority)
+    if extra and "cookiefile" in extra:
+        opts["cookiefile"] = extra["cookiefile"]
     else:
-        ct = _cookie_tuple(cookies_browser)
-        if ct:
-            opts["cookiesfrombrowser"] = ct
+        # Check for youtube_cookies.txt file (for Render deployment with file-based cookies)
+        youtube_cookies_file = HERE / "youtube_cookies.txt"
+        if youtube_cookies_file.exists():
+            opts["cookiefile"] = str(youtube_cookies_file)
+        else:
+            ct = _cookie_tuple(cookies_browser)
+            if ct:
+                opts["cookiesfrombrowser"] = ct
     if extra:
         opts.update(extra)
     return opts
