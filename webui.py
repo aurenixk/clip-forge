@@ -1889,6 +1889,31 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return self.send_json(500, {"error": f"Upload failed: {str(e)[:120]}"})
+        # Parse multipart form data to extract the actual file content
+        try:
+            with open(dest, "rb") as f:
+                raw_data = f.read()
+            # Parse multipart form data to extract the file content
+            boundary = None
+            lines = raw_data.split(b"\n")
+            if lines and lines[0].startswith(b"--"):
+                boundary = lines[0]
+            if boundary:
+                # Find the file content after the headers (after the second blank line)
+                body_start = raw_data.find(b"\n\n")
+                if body_start >= 0:
+                    body_start += 2
+                    # Find the closing boundary
+                    closing_boundary = raw_data.find(b"\n" + boundary + b"--", body_start)
+                    if closing_boundary < 0:
+                        closing_boundary = raw_data.find(b"\n" + boundary + b"--\r", body_start)
+                    if closing_boundary < 0:
+                        closing_boundary = len(raw_data)
+                    file_content = raw_data[body_start:closing_boundary].rstrip(b"\r\n")
+                    with open(dest, "wb") as f:
+                        f.write(file_content)
+        except Exception:
+            pass
         # Validate it's a valid cookies.txt (Netscape format)
         try:
             with open(dest, "r") as f:
