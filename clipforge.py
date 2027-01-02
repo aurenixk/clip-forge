@@ -775,9 +775,9 @@ def _ydl_opts(cookies_browser=None, extra=None):
     return opts
 
 
-def fetch_meta(url, cookies_browser=None):
+def fetch_meta(url, cookies_browser=None, cookies_file=None):
     import yt_dlp
-    key = (url, cookies_browser or "")
+    key = (url, cookies_browser or "", cookies_file or "")
     hit = _META_CACHE.get(key)
     if hit and time.time() - hit[0] < 600:
         return hit[1]
@@ -797,7 +797,7 @@ def fetch_meta(url, cookies_browser=None):
         return None
 
     # Strategy 1: Normal opts (with cookies if available)
-    info = _try_extract(_ydl_opts(cookies_browser, {"logger": _QuietYDLLogger()}), "normal")
+    info = _try_extract(_ydl_opts(cookies_browser, {"logger": _QuietYDLLogger(), "cookiefile": cookies_file}), "normal")
     if info and info != "BOT_CHECK":
         _META_CACHE[key] = (time.time(), info)
         if len(_META_CACHE) > 4:
@@ -816,6 +816,7 @@ def fetch_meta(url, cookies_browser=None):
             try:
                 opts = _ydl_opts(cookies_browser, {
                     "logger": _QuietYDLLogger(),
+                    "cookiefile": cookies_file,
                     "extractor_args": {"youtube": {"player_client": ["android", "web"], "skip": ["hls", "dash"]}}
                 })
                 vid_id = normalize_video_id(url)
@@ -834,6 +835,7 @@ def fetch_meta(url, cookies_browser=None):
         try:
             opts = _ydl_opts(cookies_browser, {
                 "logger": _QuietYDLLogger(),
+                "cookiefile": cookies_file,
                 "extractor_args": {"youtube": {"player_client": ["android"], "skip": ["hls", "dash"]}}
             })
             info = _try_extract(opts, "android-client")
@@ -851,6 +853,7 @@ def fetch_meta(url, cookies_browser=None):
             try:
                 opts = _ydl_opts(cookies_browser, {
                     "logger": _QuietYDLLogger(),
+                    "cookiefile": cookies_file,
                     "extractor_args": {"youtube": {"player_client": [client], "skip": ["hls", "dash"]}}
                 })
                 info = _try_extract(opts, f"client-{client}")
@@ -924,7 +927,7 @@ def _dl_lock_for(key):
         return _DL_LOCKS.setdefault(key, threading.Lock())
 
 
-def download_video(url, cookies_browser=None, progress_cb=None, height=720, quality=None, out_dir=None):
+def download_video(url, cookies_browser=None, progress_cb=None, height=720, quality=None, out_dir=None, cookies_file=None):
     """Download source video with per-(video, quality) lock so parallel prefetch never double-downloads."""
     if quality is None:
         quality = "720" if int(height or 720) <= 720 else ("1080" if int(height) <= 1080 else "original")
@@ -932,7 +935,7 @@ def download_video(url, cookies_browser=None, progress_cb=None, height=720, qual
     vid = normalize_video_id(url)
     with _dl_lock_for((vid, qlabel)):
         return _download_video_impl(url, cookies_browser=cookies_browser, progress_cb=progress_cb,
-                                    height=height, quality=quality, out_dir=out_dir)
+                                    height=height, quality=quality, out_dir=out_dir, cookies_file=cookies_file)
 
 
 def find_cached_source(vid, quality="original"):
@@ -959,7 +962,7 @@ def find_cached_source(vid, quality="original"):
     return None
 
 
-def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
+def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None, cookies_file=None):
     """Download ONLY the small audio stream fast (for cloud transcription). Cached per video."""
     import yt_dlp
     vid = normalize_video_id(url)
@@ -1008,6 +1011,8 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
             # Bot detection bypass: use multiple player clients + po_token
             "extractor_args": {"youtube": {"player_client": ["android", "web", "tv", "ios"], "skip": ["dash", "hls"], "po_token": "auto"}},
         }
+        if cookies_file:
+            base_opts["cookiefile"] = cookies_file
 
         # Multiple fallback strategies for YouTube bot-check (same as fetch_meta)
         errors = []  # Track errors in outer scope
@@ -1092,10 +1097,13 @@ def download_audio(url, cookies_browser=None, out_dir=None, progress_cb=None):
                     continue
 
         # All strategies failed
-        raise RuntimeError("Could not download audio track: " + (errors[-1] if errors else "unknown"))
+        last_error = errors[-1] if errors else "unknown"
+        if "drm" in last_error.lower() or "drm protected" in last_error.lower():
+            raise RuntimeError("This video is DRM protected and cannot be downloaded. Try a different video.")
+        raise RuntimeError("Could not download audio track: " + last_error)
 
 
-def download_segment(url, start, end, quality="original", out_dir=None, cookies_browser=None):
+def download_segment(url, start, end, quality="original", out_dir=None, cookies_browser=None, cookies_file=None):
     """Download ONLY the [start,end] time range — NOT the whole video.
 
     This is what makes long videos fast: instead of pulling a 4 GB source, we fetch
@@ -1132,6 +1140,8 @@ def download_segment(url, start, end, quality="original", out_dir=None, cookies_
             # Bot detection bypass: use multiple player clients + po_token
             "extractor_args": {"youtube": {"player_client": ["android", "web", "tv", "ios"], "skip": ["dash", "hls"], "po_token": "auto"}},
         }
+        if cookies_file:
+            base_opts["cookiefile"] = cookies_file
         # NEVER use Firefox cookies in containers - only use explicit user selection
         strategies = [(cookies_browser, {})] if cookies_browser else [(None, {})]
         # Firefox fallback DISABLED in containers - causes "could not find firefox cookies database" error
@@ -1154,11 +1164,14 @@ def download_segment(url, start, end, quality="original", out_dir=None, cookies_
                         return Path(fp)
             except Exception as e:
                 msg = (logger.errors[-1] if logger.errors else str(e))[:260]
+                # Check for DRM protection
+                if "drm" in msg.lower() or "drm protected" in msg.lower():
+                    raise RuntimeError("This video is DRM protected and cannot be downloaded. Try a different video.")
                 errors.append(msg)
         raise RuntimeError("Segment download failed: " + (errors[-1] if errors else "unknown"))
 
 
-def _download_video_impl(url, cookies_browser=None, progress_cb=None, height=720, quality=None, out_dir=None):
+def _download_video_impl(url, cookies_browser=None, progress_cb=None, height=720, quality=None, out_dir=None, cookies_file=None):
     """Download source video. Caches per video ID+quality on project disk.
 
     quality: original|1080|720 (default original unless legacy height passed)
@@ -1233,6 +1246,8 @@ def _download_video_impl(url, cookies_browser=None, progress_cb=None, height=720
         # Bot detection bypass: use multiple player clients + po_token
         "extractor_args": {"youtube": {"player_client": ["android", "web", "tv", "ios"], "skip": ["dash", "hls"], "po_token": "auto"}},
     }
+    if cookies_file:
+        ydl_opts_base["cookiefile"] = cookies_file
 
     errors = []
     # cookie strategy: anonymous, then firefox; explicit cookies if requested and different
@@ -2165,7 +2180,7 @@ def fetch_youtube_transcript(url):
     return None
 
 
-def analyze(url, cookies, model_name, progress_cb=None, quality="original", video_path=None, job_dir=None, transcribe_engine="auto", cfg=None):
+def analyze(url, cookies, model_name, progress_cb=None, quality="original", video_path=None, job_dir=None, transcribe_engine="auto", cfg=None, cookies_file=None):
     """Fetch -> transcribe (cached) -> energy. Returns (words, energy, info, dur)."""
     cfg = _normalize_cfg(cfg or load_cfg())
     local = Path(video_path) if video_path else None
@@ -2181,7 +2196,7 @@ def analyze(url, cookies, model_name, progress_cb=None, quality="original", vide
     else:
         log(f"🔎  Reading video info…")
         t0 = time.time()
-        info = fetch_meta(url, cookies)
+        info = fetch_meta(url, cookies, cookies_file)
         if progress_cb:
             try: progress_cb("meta", info=info)
             except TypeError: pass
@@ -2241,7 +2256,7 @@ def analyze(url, cookies, model_name, progress_cb=None, quality="original", vide
     if video is None:
         # Fast path: grab only the small audio track to transcribe + pick moments;
         # webui downloads the requested full-quality video in parallel while user picks.
-        video = download_audio(url, cookies, out_dir=source_cache_dir(vid), progress_cb=progress_cb)
+        video = download_audio(url, cookies, out_dir=source_cache_dir(vid), progress_cb=progress_cb, cookies_file=cookies_file)
         if not dur:
             dur = float(info.get("duration") or 0) or _probe_duration(video)
 

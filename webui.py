@@ -772,7 +772,7 @@ def _download_progress_cb(pct_lo, pct_hi, label, job_id, cancel_event, count):
 
 
 def run_job(job_id, sel_event, cancel_event, url, count, mood, model, cookies=None,
-            quality="original", caption_style="yellow-pop", local_path=None):
+            quality="original", caption_style="yellow-pop", local_path=None, cookies_file=None):
     TLS.job_id = job_id
     t_wall0 = time.time()
     tmp = TMP_JOBS / f"job_{job_id}"
@@ -801,7 +801,8 @@ def run_job(job_id, sel_event, cancel_event, url, count, mood, model, cookies=No
             url, cookies, model,
             progress_cb=make_analysis_progress(count, job_id, cancel_event),
             quality=quality, video_path=local_path, job_dir=tmp,
-            transcribe_engine=ai_cfg.get("transcribe_engine", "auto"), cfg=ai_cfg)
+            transcribe_engine=ai_cfg.get("transcribe_engine", "auto"), cfg=ai_cfg,
+            cookies_file=cookies_file)
         ensure_alive(job_id, cancel_event)
         if not dur:
             dur = words[-1]["e"] if words else 60
@@ -853,7 +854,8 @@ def run_job(job_id, sel_event, cancel_event, url, count, mood, model, cookies=No
                             prefetch["eta"] = d.get("eta")
 
                     pth = cf.download_video(url, cookies, progress_cb=phook,
-                                            quality=quality, out_dir=cf.source_cache_dir(vid))
+                                            quality=quality, out_dir=cf.source_cache_dir(vid),
+                                            cookies_file=cookies_file)
                     prefetch["path"] = pth
                     prefetch["pct"] = 100.0
                 except BaseException as e:
@@ -1100,7 +1102,8 @@ def run_job(job_id, sel_event, cancel_event, url, count, mood, model, cookies=No
                 # Download ONLY this moment's few seconds, then cut from it
                 ensure_alive(job_id, cancel_event)
                 seg = cf.download_segment(url, w["start"], w["end"], quality=quality,
-                                          cookies_browser=cookies, out_dir=cf.source_cache_dir(vid))
+                                          cookies_browser=cookies, out_dir=cf.source_cache_dir(vid),
+                                          cookies_file=cookies_file)
                 ensure_alive(job_id, cancel_event)
                 seg_dur = w["end"] - w["start"]
                 seg_words = [{"s": max(0.0, ww["s"] - w["start"]), "e": max(0.0, ww["e"] - w["start"]), "t": ww["t"]}
@@ -1708,6 +1711,8 @@ class Handler(BaseHTTPRequestHandler):
         # Raw binary upload MUST be handled before JSON body parsing
         if p.path == "/api/upload":
             return self._handle_upload(qs)
+        if p.path == "/api/cookies_upload":
+            return self._handle_cookies_upload(qs)
 
         body = self.read_body()
         try:
@@ -1847,6 +1852,55 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"ok": True, "local_path": str(dest), "name": raw_name,
                                     "size_mb": round(received / 1048576, 1), "duration": round(dur or 0, 1)})
 
+    def _handle_cookies_upload(self, qs):
+        """Upload cookies.txt file for cloud deployments to bypass YouTube IP block."""
+        try:
+            n = int(self.headers.get("Content-Length", 0) or 0)
+        except Exception:
+            n = 0
+        if n <= 0:
+            return self.send_json(400, {"error": "Empty upload."})
+        if n > 10 * 1024 * 1024:
+            return self.send_json(413, {"error": "File too large (10 MB max)."})
+        raw_name = (qs.get("name") or ["cookies.txt"])[0]
+        if not raw_name.lower().endswith(".txt"):
+            return self.send_json(400, {"error": "Must be a .txt file (Netscape format cookies.txt)."})
+        folder = SOURCES / "cookies"
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / "cookies.txt"
+        part = folder / "cookies.txt.part"
+        remaining = n
+        received = 0
+        try:
+            with open(part, "wb") as f:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(1048576, remaining))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    remaining -= len(chunk)
+                    received += len(chunk)
+            if received < n:
+                raise IOError(f"Upload interrupted ({received}/{n} bytes)")
+            os.replace(str(part), str(dest))
+        except Exception as e:
+            try:
+                part.unlink()
+            except Exception:
+                pass
+            return self.send_json(500, {"error": f"Upload failed: {str(e)[:120]}"})
+        # Validate it's a valid cookies.txt (Netscape format)
+        try:
+            with open(dest, "r") as f:
+                content = f.read(500)
+                if "# Netscape HTTP Cookie File" not in content and "#HttpOnly_" not in content:
+                    dest.unlink()
+                    return self.send_json(400, {"error": "Invalid cookies.txt format. Must be Netscape format (export from browser extension)."})
+        except Exception:
+            dest.unlink()
+            return self.send_json(400, {"error": "Invalid cookies.txt format."})
+        return self.send_json(200, {"ok": True, "path": str(dest), "size_kb": round(received / 1024, 1)})
+
     def _api_start(self, body):
         local_path = str(body.get("local_path") or "").strip()
         url = str(body.get("url", "")).strip()
@@ -1889,6 +1943,13 @@ class Handler(BaseHTTPRequestHandler):
         cookies = str(body.get("cookies", "")).strip().lower() or None
         if cookies and cookies not in ("chrome", "firefox", "chromium", "edge", "brave", "safari"):
             cookies = None
+        # Handle uploaded cookies.txt file
+        cookies_file = str(body.get("cookies_file", "")).strip() or None
+        if cookies_file:
+            cf_path = Path(cookies_file)
+            if not cf_path.is_file():
+                return self.send_json(400, {"error": "Uploaded cookies file not found — re-upload it."})
+            cookies = f"file:{cf_path}"
 
         superseded = False
         with LOCK:
@@ -1925,6 +1986,7 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(
             target=run_job,
             args=(jid, sel_ev, cancel_ev, url, count, mood, model, cookies, quality, caption_style, local_path),
+            kwargs={"cookies_file": cookies_file},
             daemon=True).start()
         return self.send_json(200, {"ok": True, "job_id": jid, "superseded": superseded, "quality": quality})
 
